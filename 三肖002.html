@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>豪華版三消：紅黃綠</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --grid-size: 320px;
+            --cell-size: 40px;
+        }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg-color); color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; overflow: hidden; }
+        
+        #game-info { margin-bottom: 15px; font-size: 1.5rem; font-weight: bold; text-shadow: 0 0 10px rgba(255,255,255,0.5); }
+        
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(8, var(--cell-size));
+            grid-template-rows: repeat(8, var(--cell-size));
+            gap: 4px;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 8px;
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(0,0,0,0.5);
+            position: relative;
+        }
+
+        .cell {
+            width: var(--cell-size);
+            height: var(--cell-size);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            perspective: 500px;
+        }
+
+        /* 圓形物件與動畫 */
+        .orb {
+            width: 85%;
+            height: 85%;
+            border-radius: 50%;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: relative;
+        }
+        .red { background: radial-gradient(circle at 30% 30%, #ff7675, #d63031); box-shadow: 0 4px 10px rgba(214, 48, 49, 0.4); }
+        .yellow { background: radial-gradient(circle at 30% 30%, #ffeaa7, #fdcb6e); box-shadow: 0 4px 10px rgba(253, 203, 110, 0.4); }
+        .green { background: radial-gradient(circle at 30% 30%, #55efc4, #00b894); box-shadow: 0 4px 10px rgba(0, 184, 148, 0.4); }
+
+        .selected { transform: scale(1.2) rotate(15deg); border: 2px solid white; box-shadow: 0 0 15px white; z-index: 10; }
+
+        /* 消除動畫 */
+        @keyframes popOut {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(0); opacity: 0; filter: brightness(2); }
+        }
+        .pop { animation: popOut 0.3s forwards; }
+
+        /* 掉落彈跳 */
+        @keyframes bounceIn {
+            0% { transform: translateY(-100px); }
+            60% { transform: translateY(5px); }
+            100% { transform: translateY(0); }
+        }
+        .drop { animation: bounceIn 0.4s ease-out; }
+
+        #controls { margin-top: 25px; }
+        button {
+            padding: 12px 24px; font-size: 1rem; cursor: pointer; border: none; border-radius: 50px; margin: 0 8px;
+            font-weight: bold; transition: all 0.2s; box-shadow: 0 4px 0 rgba(0,0,0,0.2);
+        }
+        button:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,0.2); }
+        #startBtn { background: #00b894; color: white; }
+        #stopBtn { background: #d63031; color: white; }
+        #resetBtn { background: #0984e3; color: white; }
+        button:disabled { opacity: 0.3; filter: grayscale(1); }
+    </style>
+</head>
+<body>
+
+    <div id="game-info">SCORE: <span id="score">0</span></div>
+    <div id="grid"></div>
+    <div id="controls">
+        <button id="startBtn" onclick="startGame()">START</button>
+        <button id="stopBtn" onclick="stopGame()" disabled>STOP</button>
+        <button id="resetBtn" onclick="resetGame()">RESET</button>
+    </div>
+
+<script>
+    const ROWS = 8, COLS = 8;
+    const COLORS = ['red', 'yellow', 'green'];
+    let grid = [], score = 0, isPlaying = false, selectedCell = null, combo = 0;
+
+    // --- 音效系統 (Web Audio API) ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(type, pitchModifier = 0) {
+        if (!isPlaying && type !== 'click') return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'click') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+        } else if (type === 'match') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(261 + pitchModifier, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(523 + pitchModifier, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+        }
+    }
+
+    // --- 遊戲邏輯 ---
+    function createBoard() {
+        const gridEl = document.getElementById('grid');
+        gridEl.innerHTML = ''; grid = [];
+        for (let r = 0; r < ROWS; r++) {
+            grid[r] = [];
+            for (let c = 0; c < COLS; c++) {
+                let color;
+                do { color = COLORS[Math.floor(Math.random() * COLORS.length)]; } 
+                while ((c >= 2 && grid[r][c-1] === color && grid[r][c-2] === color) || (r >= 2 && grid[r-1][c] === color && grid[r-2][c] === color));
+                grid[r][c] = color;
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.innerHTML = `<div class="orb ${color}" id="orb-${r}-${c}"></div>`;
+                cell.onclick = () => handleCellClick(r, c);
+                gridEl.appendChild(cell);
+            }
+        }
+    }
+
+    function handleCellClick(r, c) {
+        if (!isPlaying) return;
+        playSound('click');
+        const orb = document.getElementById(`orb-${r}-${c}`);
+
+        if (!selectedCell) {
+            selectedCell = { r, c };
+            orb.classList.add('selected');
+        } else {
+            const r1 = selectedCell.r, c1 = selectedCell.c;
+            const dist = Math.abs(r1 - r) + Math.abs(c1 - c);
+            document.getElementById(`orb-${r1}-${c1}`).classList.remove('selected');
+
+            if (dist === 1) {
+                swap(r1, c1, r, c);
+                setTimeout(() => {
+                    combo = 0;
+                    if (!checkAndClear()) {
+                        swap(r1, c1, r, c); // 沒消掉，換回來
+                    }
+                }, 200);
+            }
+            selectedCell = null;
+        }
+    }
+
+    function swap(r1, c1, r2, c2) {
+        const temp = grid[r1][c1];
+        grid[r1][c1] = grid[r2][c2];
+        grid[r2][c2] = temp;
+        updateUI();
+    }
+
+    function updateUI() {
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                const orb = document.getElementById(`orb-${r}-${c}`);
+                orb.className = `orb ${grid[r][c] || ''}`;
+            }
+        }
+    }
+
+    function checkAndClear() {
+        let toClear = new Set();
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS - 2; c++) {
+                if (grid[r][c] && grid[r][c] === grid[r][c+1] && grid[r][c] === grid[r][c+2]) {
+                    toClear.add(`${r},${c}`); toClear.add(`${r},${c+1}`); toClear.add(`${r},${c+2}`);
+                }
+            }
+        }
+        for (let c = 0; c < COLS; c++) {
+            for (let r = 0; r < ROWS - 2; r++) {
+                if (grid[r][c] && grid[r][c] === grid[r+1][c] && grid[r][c] === grid[r+2][c]) {
+                    toClear.add(`${r},${c}`); toClear.add(`${r+1},${c}`); toClear.add(`${r+2},${c}`);
+                }
+            }
+        }
+
+        if (toClear.size > 0) {
+            playSound('match', combo * 100);
+            combo++;
+            score += toClear.size * 10 * combo;
+            document.getElementById('score').innerText = score;
+
+            toClear.forEach(pos => {
+                const [r, c] = pos.split(',').map(Number);
+                document.getElementById(`orb-${r}-${c}`).classList.add('pop');
+                grid[r][c] = null;
+            });
+
+            setTimeout(applyGravity, 400);
+            return true;
+        }
+        return false;
+    }
+
+    function applyGravity() {
+        for (let c = 0; c < COLS; c++) {
+            let emptySpot = ROWS - 1;
+            for (let r = ROWS - 1; r >= 0; r--) {
+                if (grid[r][c] !== null) {
+                    grid[emptySpot][c] = grid[r][c];
+                    if (emptySpot !== r) grid[r][c] = null;
+                    emptySpot--;
+                }
+            }
+            for (let r = emptySpot; r >= 0; r--) {
+                grid[r][c] = COLORS[Math.floor(Math.random() * COLORS.length)];
+                const orb = document.getElementById(`orb-${r}-${c}`);
+                orb.classList.add('drop');
+                setTimeout(() => orb.classList.remove('drop'), 400);
+            }
+        }
+        updateUI();
+        setTimeout(checkAndClear, 400);
+    }
+
+    function startGame() { 
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        isPlaying = true; 
+        document.getElementById('startBtn').disabled = true;
+        document.getElementById('stopBtn').disabled = false;
+    }
+    function stopGame() { isPlaying = false; document.getElementById('startBtn').disabled = false; document.getElementById('stopBtn').disabled = true; }
+    function resetGame() { score = 0; document.getElementById('score').innerText = 0; createBoard(); startGame(); }
+
+    createBoard();
+</script>
+</body>
+</html>
