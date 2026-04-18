@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Whack-a-Mole Game</title>
+    <style>
+        body { display: flex; justify-content: center; align-items: center; height: 100vh; background-color: #f0f0f0; }
+        #game { display: grid; grid-template-columns: repeat(5, 100px); grid-template-rows: repeat(5, 100px); }
+        .mole { background: url('mole.png') no-repeat center; background-size: cover; height: 100px; width: 100px; }
+        .hole { background: #fff; border: 2px solid #333; }
+    </style>
+</head>
+<body>
+    <div id="game"></div>
+    <script>
+        const game = document.getElementById('game');
+        let score = 0;
+        function createMoles() {
+            for (let i = 0; i < 25; i++) {
+                const mole = document.createElement('div');
+                mole.classList.add('hole');
+                mole.addEventListener('click', () => {
+                    if (mole.classList.contains('mole')) {
+                        score++;
+                        mole.classList.remove('mole');
+                        mole.style.background = '';
+                    }
+                });
+                game.appendChild(mole);
+            }
+        }
+        function randomMole() {
+            const holes = document.querySelectorAll('.hole');
+            const index = Math.floor(Math.random() * holes.length);
+            holes[index].classList.add('mole');
+            holes[index].style.background = 'url(mole.png) no-repeat center';
+        }
+        setInterval(randomMole, 1000);
+        createMoles();
+    </script>
+</body>
+</html>
